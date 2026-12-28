@@ -1,0 +1,96 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+def moduleAbis = providers.gradleProperty('cx.moduleAbis').get().tokenize(',')
+def labAbis = providers.gradleProperty('cx.labAbis').get().tokenize(',')
+android {
+    namespace 'dev.cx.study'
+    compileSdk 36
+    buildToolsVersion '36.1.0'
+    defaultConfig {
+        applicationId 'dev.cx.study'
+        minSdk 26
+        targetSdk 36
+        // Keep the deployment slot reversible on production Android devices.
+        //noinspection HighAppVersionCode
+        versionCode providers.gradleProperty('cx.versionCode').get().toInteger()
+        versionName providers.gradleProperty('cx.versionName').get()
+    }
+    flavorDimensions += 'target'
+    productFlavors {
+        module {
+            dimension 'target'
+            applicationId providers.gradleProperty('cx.moduleId').get()
+            ndk { abiFilters.addAll(moduleAbis) }
+        }
+        lab {
+            dimension 'target'
+            applicationId providers.gradleProperty('cx.labId').get()
+            ndk { abiFilters.addAll(labAbis) }
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildFeatures { compose true; buildConfig true }
+    buildTypes {
+        debug { debuggable true }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            debuggable false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    packaging {
+        resources { excludes += ['META-INF/AL2.0', 'META-INF/LGPL2.1', 'META-INF/DEPENDENCIES'] }
+        jniLibs { useLegacyPackaging false }
+    }
+    lint { abortOnError true; checkReleaseBuilds true }
+}
+kotlin { jvmToolchain(21); compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
+dependencies {
+    moduleCompileOnly 'io.github.libxposed:api:101.0.1'
+    implementation 'androidx.activity:activity-compose:1.12.3'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel:2.10.0'
+    implementation 'androidx.compose.ui:ui:1.10.5'
+    implementation 'androidx.compose.foundation:foundation:1.10.5'
+    implementation 'top.yukonga.miuix.kmp:miuix:0.8.8'
+}
+
+def contracts = tasks.register('checkContracts', Exec) {
+    group = 'verification'
+    description = 'Check source boundaries and Android, Rust, WebView and release contracts.'
+    workingDir rootProject.projectDir
+    commandLine providers.environmentVariable('CX_PYTHON').getOrElse('python3'), '-B', 'scripts/check_contracts.py'
+}
+
+// Share the ARM64 task. Only the lab variant needs the emulator library.
+def rust = [:]
+def outputsByAbi = [:]
+(moduleAbis + labAbis).unique().each { abi ->
+    def outDir = layout.buildDirectory.dir("generated/rust/" + abi)
+    outputsByAbi[abi] = outDir
+    rust[abi] = tasks.register("buildRust" + abi.replaceAll(/[^a-zA-Z0-9]/, '').capitalize(), Exec) {
+        dependsOn contracts
+        workingDir rootProject.file('core')
+        inputs.files(rootProject.fileTree('core') {
+            include 'src/**','web/**','Cargo.toml','Cargo.lock','build_native.py'
+        })
+        inputs.property('ndk', providers.environmentVariable('ANDROID_NDK_HOME').orElse(''))
+        inputs.property('abi', abi)
+        outputs.dir(outDir)
+        commandLine providers.environmentVariable('CX_PYTHON').getOrElse('python3'),
+            '-B', 'build_native.py', '--out', outDir.get().asFile, abi
+    }
+}
+android.sourceSets.main.jniLibs.setSrcDirs([])
+[module: moduleAbis, lab: labAbis].each { flavor, abis ->
+    android.sourceSets.getByName(flavor).jniLibs.setSrcDirs(abis.collect { outputsByAbi[it] })
+    tasks.matching { it.name.startsWith("pre" + flavor.capitalize()) && it.name.endsWith("Build") }
+        .configureEach { dependsOn abis.collect { rust[it] } }
+}

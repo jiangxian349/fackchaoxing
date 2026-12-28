@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-src 'self' about:; form-action 'none'">
+<style>
+body {font:16px system-ui;background:white;color:#183453;margin:14px}
+h2 {font-size:17px} li {padding:9px;list-style:none}
+ul {padding:0} li.cur, .check_answer {background:#3080ff;color:white}
+[data-row] {padding:9px;min-height:22px}
+input,textarea,.editorBlank {padding:6px;min-height:21px;width:72%;border:1px solid silver;margin:4px 0}
+[data-row] input {width:auto;min-height:0}
+iframe {height:53px;width:84%} .long {height:110vh}
+</style>
+<body>
+<main></main>
+<script>
+'use strict';
+let spec, root, submits=0, moves=0, clicks=0, writes=0;
+let touches=0,ends=0,paints=0;
+const q = s=>document.querySelector(s), all=s=>Array.from(document.querySelectorAll(s));
+const fieldValue=n=>n.tagName==='IFRAME'?n.contentDocument.body.textContent:
+    n.isContentEditable?n.textContent:n.value;
+function display(s) {
+    spec=s;
+    const t=s.test, fill=s.kind==='fill', frame=t.startsWith('frame'), short=s.kind==='text';
+    const wrapper=t==='quiz'?'answer-item': t==='plain'?'questionWrap':'singleQuesId';
+    let markup='<form id=fixture class="answer-box"><div data=7 class="'+wrapper+'">'+
+       '<h2 class="'+(t.includes('long')?'long':'')+'">仅限本地的合成练习题</h2>'+
+       '<textarea id="memo" name="notes">untouched</textarea><input type=hidden name=questionId value=7>';
+    if (fill) {
+        markup+='<div class="questionType">填空题</div>';
+        if(t==='quiz')markup+='<div class="quiz-input">';
+        for(let i=0;i<s.count;i++){
+            const ix=i+(t==='frame_zero'?0:1);
+            const value=t.includes('draft')||t.includes('edit')?'填过的值'+i:'';
+            const qid=(t==='wrong_owner'||t==='frame_wrong_owner')&&i===1?'8':'7';
+            if(frame){
+                let other=t==='frame_no_id'?'missing':'ueditor_'+(81+i),
+                    readonly=t==='frame_locked'&&i===1?'false':'true';
+                markup+='<div class="completionList">第'+(i+1)+'空<div class="editorItem" data-editorindex="'+i+'">'+
+                 '<div id="ananas-editor-answer'+qid+'-'+ix+'"><div class="edui-editor">'+
+                 '<iframe id="'+other+'" data-field srcdoc="<body style=\'margin:2px;min-height:40px\' contenteditable=\''+readonly+'\'><p>'+(value||'请输入答案')+'</p></body>"></iframe>'+
+                 '</div></div>';
+                if(t==='frame_hidden')markup+='<input type=hidden data-mirror name=answer7-'+ix+'>';
+                else if(t!=='frame_alone'&&t!=='frame_no_id')markup+='<textarea hidden data-mirror name=answer'+qid+String(ix).padStart(2,'0')+' id="my-content'+qid+'-'+ix+'">'+value+'</textarea>';
+                markup+='</div></div>';
+            }else if(t==='quiz') markup+='<input class="slot" data-field>';
+            else if(t==='editable_empty')markup+='<div contenteditable="" class="editorBlank" data-field></div>';
+            else if(t==='alternate_fields')markup+=i%3===0?'<input data-field id=blank_'+ix+'>':
+                i%3===1?'<input data-field name=fill_'+ix+'>':'<div class="blank"><input data-field></div>';
+            else if(t==='editable')markup+='<div contenteditable=true class="editorBlank" data-field></div>';
+            else{
+                let attr=' data-field '+(t==='by_id'?'id':'name')+'=answer'+qid+'_'+ix+(t==='locked'&&i===1?' readonly':'');
+                if(t==='mixed'&&i%2)markup+='<textarea '+attr+'>'+value+'</textarea>';
+                else markup+='<input '+attr+' value="'+value+'">';
+            }
+        }
+        if(t==='quiz')markup+='</div>';
+    }else if(short){
+        markup+='<div class="questionType">简答题</div><textarea name=answer7 data-field></textarea>';
+    }else{
+        const judge=s.kind==='judge', multi=s.kind==='multiple';
+        markup+='<div class="questionType">'+(judge?'判断题':multi?'多选题':'单选题')+'</div>';
+        if(t.startsWith('mobile_')){
+            const cls=judge?(t==='mobile_judge_tf'?'trueOrFalse':'judgeoption'):
+                multi?(t==='mobile_multi_alt'?'multipleChoice':'mulChoice'):'singleChoice';
+            const initial=judge?(t==='mobile_judge_false'?'B':'A'):t==='mobile_multi_partial'?'AB':t==='mobile_multi_off'?'ABC':
+                t==='mobile_multi_same'?'AC':t==='mobile_multi_empty'?'':'B';
+            if(t.endsWith('_group'))markup+='<div class="'+(multi?'multipleChoice':'trueOrFalse')+'">';
+            for(const key of judge?'AB':'ABCD'){
+                const value=String(key==='B');
+                const attr=judge && !['mobile_judge_label','mobile_judge_name'].includes(t)?' data-val="'+value+'"':'';
+                const name=t==='mobile_judge_name'?value:key;
+                const caption=judge?(key==='B'?'正确':'错误'):'示例选项';
+                const control=t.includes('_native_')?'<input name="items" type="'+(multi?'checkbox':'radio')+'"'+
+                    (initial.includes(key)?' checked':'')+'>':'';
+                markup+='<div data-row="'+key+'" class="'+cls+(initial.includes(key)?' cur':'')+'" name="'+name+'"'+attr+'>'+control+
+                    (t==='mobile_judge_name'?'':'<span class="No">'+key+'</span>'+(t==='mobile_judge_label'?'':' ')+'<span>'+caption+'</span>')+'</div>';
+            }
+            if(t.endsWith('_group'))markup+='</div>';
+            markup+='<input type=hidden id=bound name='+(multi?'answers7':'answer7')+' value="'+(judge?String(initial==='B'):initial)+'">';
+        }else if(t==='submit_option'||t==='link_option'){
+            markup+=(t==='link_option'?'<a href=#bad><span class=singleoption name=A>甲</span></a>':
+                '<button class=singleoption type=submit name=A>甲</button>')+
+                '<button type=button class="singleoption cur" name=B>乙</button>';
+        }else{
+            markup+='<ul class=answerList>';
+            const options=judge?['错误','正确']:['甲','乙','丙'];
+            for(let i=0;i<options.length;i++){
+                const chosen=t==='same'?i===0:judge?i===0:i===1;
+                markup+='<li name='+('ABC'[i])+(chosen?' class=cur':'')+(judge?' data-val='+(i===1):'')+'>'+options[i]+'</li>';
+            }
+            markup+='</ul><input type=hidden name='+(multi?'answers7':'answer7')+' id=bound value="'+(t==='same'?'A':judge?'false':'B')+'">';
+        }
+    }
+    markup+='</div>';
+    if(t==='next_submit'||t==='ignored_submit')markup+='<button type=submit><span id=nextQuestion>下一题</span></button>';
+    else if(t==='next_unsafe'||t==='ignored_unsafe')markup+='<button type=button id=nextQuestion>交卷</button>';
+    else markup+='<button id=nextQuestion type=button>下一题</button>';
+    markup+='<button type=button>整卷浏览</button><button type=button>答题卡</button></form>';
+    if(t==='paper')markup+='<h2>整卷浏览</h2>';
+    if(t==='card')markup+='<section role="dialog">答题卡</section>';
+    if(t==='two')markup+='<div class="questionWrap"><input name=answer8></div>';
+    if(t==='nested_form'||t==='nested_hidden')markup=markup.replace('id=fixture','id=submitTest');
+    if(t.startsWith('mobile_')){
+        markup=markup.replace('id=fixture','id=submitTest').replace('class="singleQuesId"','class="singleQuesId questionWrap"');
+        if(/_(wait|blocked|switch)$/.test(t))
+            markup+='<div id="cover" style="position:fixed;inset:0;z-index:99"></div>';
+    }
+    if(['frame_timu','stem_code','empty_array','heading_only','plain_code','typed_single','typed_judge'].includes(t)){
+        const kind=fill?'填空题':s.kind==='judge'?'判断题':'单选题';
+        let body='<h2 class="titType">二、'+kind+'（共5题，20分）</h2>';
+        const code='<p>仅限本地的合成练习题</p><pre>def run():\n    <span>return</span> read_<b>value</b>('+
+            Array(s.count).fill('_____').join(', ')+')</pre>';
+        if(t==='stem_code')body+='<div class="stem"><span>12.</span><div class="ans-cc fontLabel workWrap">'+code+'</div></div>';
+        else if(t==='plain_code')body+=code;
+        else if(t!=='heading_only')body+='<div class="ans-cc timuStyle">'+(fill?code:'仅限本地的合成练习题')+'</div>';
+        markup=markup.replace(/<h2[^>]*>[^<]*<\/h2>/,body);
+        if(t==='empty_array')markup=markup.replace('value=""','value="填过的值"');
+    }
+    q('main').innerHTML=markup;
+    root=q('[data="7"]');
+    all('[data-mirror]').forEach(el=>{
+        el.events='';
+        for(const type of ['input','change','blur'])el.addEventListener(type,()=>{el.events+=type[0]});
+    });
+    document.addEventListener('submit',event=>{submits++;event.preventDefault()});
+    q('#nextQuestion').addEventListener('click',()=>{moves++});
+    const rows=all('div[data-row]');
+    for(const el of rows){
+        const choose=()=>{
+            el.querySelector('input')?.click();
+            paints++;
+            if(multiChoice())el.classList.toggle('cur');
+            else rows.forEach(n=>n.classList.toggle('cur',n===el));
+            const keys=rows.filter(n=>n.classList.contains('cur')).map(n=>n.dataset.row);
+            if(t.endsWith('_split'))return;
+            q('#bound').value=s.kind==='judge'?String(el.dataset.row==='B'):
+                t==='mobile_multi_order'?keys.reverse().join(''):
+                t==='mobile_multi_comma'?keys.reverse().join(','):
+                t==='mobile_multi_duplicate'?keys.join('')+keys[0]:keys.join('');
+        };
+        el.addEventListener('touchstart',e=>{
+            if(e.touches.length===1 && e.targetTouches.length===1 && e.changedTouches[0].target===el)touches++;
+            if(t==='mobile_disable')el.setAttribute('aria-disabled','true');
+            if(t==='mobile_multi_start')choose();
+        });
+        el.addEventListener('touchend',e=>{
+            if(e.touches.length || e.targetTouches.length || e.changedTouches.length!==1 ||
+                e.changedTouches[0].target!==el)return;
+            ends++;
+            if(t.endsWith('_click')||t==='mobile_card')return;
+            if(t.endsWith('_delay'))setTimeout(choose,s.delay ?? 145);else choose();
+        });
+        el.addEventListener('click',event=>{
+            if(event.target.tagName==='INPUT')return;
+            clicks++;
+            if(/_(click|delay|card)$/.test(t))choose();
+            if(t==='mobile_multi_revert_click')setTimeout(choose,520);
+        });
+    }
+    const items=all('li,.singleoption');
+    items.forEach(el=>el.addEventListener('click',()=>{
+        clicks++;
+        if(t.startsWith('ignored'))return;
+        function paint(){
+            if(multiChoice())el.classList.toggle('cur');
+            else items.forEach(n=>{n.classList.remove('cur');n.classList.toggle(t==='marker'?'check_answer':'cur',n===el)});
+            const hidden=q('#bound');
+            if(hidden && t!=='no_hidden_change' && t!=='nested_hidden')hidden.value=items.filter(n=>n.matches('.cur,.check_answer')).map(n=>n.getAttribute('data-val')||n.getAttribute('name')).join('');
+            if(t==='regress')setTimeout(()=>hidden.value='B',120);
+        }
+        if(t==='slow')setTimeout(paint,290);else paint();
+    }));
+    all('[data-field]').forEach(el=>el.addEventListener('change',()=>writes++));
+    return true;
+}
+function multiChoice(){return spec.kind==='multiple'}
+function ready(){
+    if(!all('iframe').every(f=>f.contentDocument?.body?.firstChild))return false;
+    if(spec.test==='frame_edge'||spec.test==='input_edge'){
+        const field=q('[data-field]');
+        q('h2').style.height=(q('h2').getBoundingClientRect().height+innerHeight-.25-field.getBoundingClientRect().top)+'px';
+    }
+    if(spec.test.startsWith('frame')&&!['frame_alone','frame_no_id','frame_missing_editor'].includes(spec.test)){
+        window.editors=all('iframe').map((iframe,i)=>({ueditor:{
+            iframe,body:iframe.contentDocument.body,
+            textarea:spec.test==='frame_separate'?q('#memo'):null,
+            setContent(html){
+                if(spec.test==='frame_set_error')throw Error('fixture');
+                this.body.innerHTML=html;writes++;
+            },
+            clearPlaceHolder(){this.cleared=true},
+            adjustHeight(){this.resized=true},
+            fireContentChange(){this.changed=true},
+            sync(){if(spec.test==='frame_sync_error')throw Error('fixture');this.synced=true},fireEvent(type){this[type]=true}
+        }}));
+    }
+    if(spec.test==='frame_edit'||spec.test==='edit')edit();
+    return true;
+}
+function edit(){
+    const fields=all('[data-field]');
+    if(!fields.length)return;
+    const a=fields[0],b=fields[fields.length-1];
+    if(a.tagName==='IFRAME'){
+        a.contentDocument.body.textContent='';
+        b.contentDocument.body.focus();b.contentDocument.body.textContent='手动';
+    }else{a.value='';b.focus();b.value='手动';}
+}
+function returned(){
+    const t=spec.test;
+    if(t==='switch')q('h2').textContent='换到新的合成题目';
+    if(t==='remove')root.replaceWith(root.cloneNode(true));
+    if(t==='during_card')q('main').insertAdjacentHTML('beforeend','<div role=dialog>答题卡</div>');
+    if(t==='during_paper')q('main').insertAdjacentHTML('beforeend','<h2>整卷浏览</h2>');
+    if(t==='frame_edit'||t==='edit')edit();
+    return true;
+}
+function read(){
+    return {chosen:all('li.cur,li.check_answer,div[data-row].cur').map(n=>n.dataset.row||n.getAttribute('name')).join(''),
+        mirrorEvents:all('[data-mirror]').map(n=>n.events),
+        notifications:(window.editors||[]).filter(({ueditor:u})=>u.cleared&&u.resized&&u.changed&&u.synced&&u.contentChange&&u.blur).length,
+        clicks,touches,ends,paints,submits,moves,writes,fields:all('[data-field]').map(fieldValue),mirrors:all('[data-mirror]').map(n=>n.value),
+        note:q('#memo').value,hidden:q('#bound')?.value||'',location:location.hash};
+}
+</script>
+</body></html>

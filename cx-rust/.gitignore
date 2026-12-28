@@ -1,0 +1,11 @@
+.gradle/
+.kotlin/
+**/build/
+core/target/
+app/src/main/jniLibs/
+local.properties
+*.jks
+*.p12
+*.keystore
+**/__pycache__/
+*.log

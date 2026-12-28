@@ -1,0 +1,5 @@
+# Preserve the byte-for-byte build inputs and the checked source digests on
+# Windows as well as Unix. The web adapters are embedded directly in Rust.
+* -text
+*.png binary
+*.jar binary
